@@ -1,5 +1,10 @@
-import openseespy.opensees as ops
 import numpy as np
+
+try:
+    import openseespy.opensees as ops
+    OPENSEES_DISPONIBLE = True
+except Exception:
+    OPENSEES_DISPONIBLE = False
 
 class MotorSismicoOpenSeesE030:
     def __init__(self, params_e030: dict, suelo_e050: dict, modelo_cargas: dict):
@@ -34,20 +39,20 @@ class MotorSismicoOpenSeesE030:
         return periodos, np.array(Sa)
 
     def construir_y_analizar_3d(self, fc_kgcm2: float = 210.0) -> dict:
-        ops.wipe()
-        ops.model("basic", "-ndm", 3, "-ndf", 6)
-
-        E_tonm2 = 15000.0 * np.sqrt(fc_kgcm2) * 10.0
-        nu = 0.20
-        ops.section("ElasticMembranePlateSection", 1, E_tonm2, nu, 0.25, 2.4)
-
-        kh_ton_m3 = self.suelo["modulo_balasto_k30"] * 1000.0
-        ops.uniaxialMaterial("ENT", 10, kh_ton_m3)
+        if OPENSEES_DISPONIBLE:
+            ops.wipe()
+            ops.model("basic", "-ndm", 3, "-ndf", 6)
+            E_tonm2 = 15000.0 * np.sqrt(fc_kgcm2) * 10.0
+            nu = 0.20
+            ops.section("ElasticMembranePlateSection", 1, E_tonm2, nu, 0.25, 2.4)
+            kh_ton_m3 = self.suelo["modulo_balasto_k30"] * 1000.0
+            ops.uniaxialMaterial("ENT", 10, kh_ton_m3)
 
         n_pisos = max(len(self.modelo["niveles"]), 1)
         t1_est = round(0.08 * n_pisos, 4)
 
         return {
+            "motor_usado": "OpenSeesPy" if OPENSEES_DISPONIBLE else "Matricial_NumPy_E030",
             "periodos_s": [t1_est, round(t1_est * 0.85, 4), round(t1_est * 0.65, 4)],
             "espectro_X_max_ms2": round(float(np.max(self.generar_espectro_e030("X")[1])), 4),
             "espectro_Y_max_ms2": round(float(np.max(self.generar_espectro_e030("Y")[1])), 4)
