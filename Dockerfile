@@ -1,8 +1,8 @@
-FROM python:3.11-slim
+FROM python:3.10-slim
 
 RUN apt-get update && apt-get install -y \
     libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-xlib-2.0-0 libffi-dev shared-mime-info \
-    libgl1 libglu1-mesa libgomp1 tcl tk \
+    libgfortran5 libopenblas0 libgl1 libgomp1 tcl tk \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
