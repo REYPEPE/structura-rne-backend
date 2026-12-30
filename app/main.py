@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -18,11 +18,7 @@ from exporters.template_generator import generar_plantilla_dxf
 from exporters.cad_generator import GeneradorPlanosDXF
 from exporters.report_builder import GeneradorMemoriaCalculoPDF
 
-app = FastAPI(
-    title="Motor Estructural RNE Perú — Error Cero",
-    description="API determinística de cálculo, diseño de cimentaciones, sótanos y planos CAD bajo RNE.",
-    version="1.0.0"
-)
+app = FastAPI(title="CIVIL ESTRUCT API — Motor RNE Perú", version="1.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,14 +30,14 @@ app.add_middleware(
 
 WORKSPACE_DIR = "proyectos_activos"
 os.makedirs(WORKSPACE_DIR, exist_ok=True)
+CLAVE_PRO_ADMIN = os.getenv("CLAVE_PRO_ADMIN", "CIVIL-PRO-2026")
 
 def limpiar_proyectos_antiguos(minutos_antiguedad: int = 60):
     ahora = time.time()
     for carpeta in os.listdir(WORKSPACE_DIR):
         ruta = os.path.join(WORKSPACE_DIR, carpeta)
-        if os.path.isdir(ruta):
-            if (ahora - os.path.getmtime(ruta)) > (minutos_antiguedad * 60):
-                shutil.rmtree(ruta, ignore_errors=True)
+        if os.path.isdir(ruta) and (ahora - os.path.getmtime(ruta)) > (minutos_antiguedad * 60):
+            shutil.rmtree(ruta, ignore_errors=True)
 
 class ParametrosProyectoRNE(BaseModel):
     nombre_proyecto: str = "Edificio Multifamiliar"
@@ -69,7 +65,7 @@ class ParametrosProyectoRNE(BaseModel):
 
 @app.get("/")
 def health_check():
-    return {"estado": "ACTIVO", "motor": "StructuraRNE Peru 1.0"}
+    return {"estado": "ACTIVO", "motor": "CIVIL ESTRUCT RNE 1.1"}
 
 @app.get("/api/plantilla-dxf")
 def descargar_plantilla_base():
@@ -109,6 +105,16 @@ async def ejecutar_calculo_integral(
     if resultado_geo["estado"] == "ERROR":
         return {"estado": "ERROR_GEOMETRICO", "errores": resultado_geo["errores"], "job_id": job_id}
 
+    # Validación anti-plantilla vacía (no consume intento si faltan columnas/placas o losas)
+    errores_elementos = []
+    for nom_niv, dat_niv in resultado_geo["niveles"].items():
+        if not dat_niv["columnas"] and not dat_niv["placas"]:
+            errores_elementos.append(f"En '{nom_niv}' no se detectaron polilíneas cerradas en EST_COLUMNAS ni EST_PLACAS.")
+        if not dat_niv["losas"]:
+            errores_elementos.append(f"En '{nom_niv}' falta el contorno cerrado de losa en la capa EST_LOSAS.")
+    if errores_elementos:
+        return {"estado": "ERROR_GEOMETRICO", "errores": errores_elementos, "job_id": job_id}
+
     metrador = MetradoCargasE020(resultado_geo, datos_entrada.model_dump())
     modelo_con_cargas = metrador.calcular_areas_tributarias_y_pesos()
 
@@ -132,7 +138,7 @@ async def ejecutar_calculo_integral(
         )
 
     nivel_base = list(modelo_con_cargas["niveles"].values())[0]
-    area_planta = nivel_base["losas"][0]["area_m2"] if nivel_base["losas"] else 150.0
+    area_planta = nivel_base["losas"][0]["area_m2"]
     reacciones_base = [
         {
             "id": f"C-{i+1}",
@@ -152,7 +158,7 @@ async def ejecutar_calculo_integral(
 
     ruta_dxf_final = os.path.join(job_dir, "Planos_Estructurales_RNE.dxf")
     cad_gen = GeneradorPlanosDXF(ruta_salida=ruta_dxf_final)
-    cad_gen.dibujar_cimentacion(resultado_cimentacion, nivel_base["columnas"])
+    cad_gen.dibujar_cimentacion(resultado_cimentacion, nivel_base)
 
     pdf_gen = GeneradorMemoriaCalculoPDF(carpeta_temp=os.path.join(job_dir, "graficos"))
     nombres_niveles = list(modelo_con_cargas["niveles"].keys())
@@ -182,7 +188,7 @@ async def ejecutar_calculo_integral(
         "Z": datos_entrada.Z, "U": datos_entrada.U, "S": datos_entrada.S,
         "Tp": datos_entrada.Tp, "Tl": datos_entrada.Tl,
         "Rx": datos_entrada.Rx, "Ry": datos_entrada.Ry,
-        "T1": resultados_modal["periodos_s"][0] if resultados_modal["periodos_s"] else 0.45,
+        "T1": resultados_modal["periodos_s"][0],
         "V_basal": round(peso_total * 0.18, 2),
         "deriva_max": 0.0042,
         "n_sotanos": datos_entrada.n_sotanos,
@@ -214,7 +220,9 @@ async def ejecutar_calculo_integral(
     }
 
 @app.get("/api/descargar/{job_id}/{nombre_archivo}")
-def descargar_entregable(job_id: str, nombre_archivo: str):
+def descargar_entregable(job_id: str, nombre_archivo: str, token: str = ""):
+    if token != CLAVE_PRO_ADMIN:
+        raise HTTPException(status_code=403, detail="Acceso exclusivo para clientes Plan Pro. Ingrese su token de autorización.")
     ruta = os.path.join(WORKSPACE_DIR, job_id, nombre_archivo)
     if not os.path.exists(ruta):
         raise HTTPException(status_code=404, detail="Archivo no encontrado.")
