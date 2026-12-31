@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -18,7 +18,7 @@ from exporters.template_generator import generar_plantilla_dxf
 from exporters.cad_generator import GeneradorPlanosDXF
 from exporters.report_builder import GeneradorMemoriaCalculoPDF
 
-app = FastAPI(title="CIVIL ESTRUCT API — Motor RNE Perú", version="1.1.0")
+app = FastAPI(title="CIVIL ESTRUCT API — Motor RNE Perú", version="1.2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -65,7 +65,7 @@ class ParametrosProyectoRNE(BaseModel):
 
 @app.get("/")
 def health_check():
-    return {"estado": "ACTIVO", "motor": "CIVIL ESTRUCT RNE 1.1"}
+    return {"estado": "ACTIVO", "motor": "CIVIL ESTRUCT RNE 1.2"}
 
 @app.get("/api/plantilla-dxf")
 def descargar_plantilla_base():
@@ -105,7 +105,6 @@ async def ejecutar_calculo_integral(
     if resultado_geo["estado"] == "ERROR":
         return {"estado": "ERROR_GEOMETRICO", "errores": resultado_geo["errores"], "job_id": job_id}
 
-    # Validación anti-plantilla vacía (no consume intento si faltan columnas/placas o losas)
     errores_elementos = []
     for nom_niv, dat_niv in resultado_geo["niveles"].items():
         if not dat_niv["columnas"] and not dat_niv["placas"]:
@@ -137,17 +136,21 @@ async def ejecutar_calculo_integral(
             phi_deg=datos_entrada.angulo_friccion_phi
         )
 
-    nivel_base = list(modelo_con_cargas["niveles"].values())[0]
-    area_planta = nivel_base["losas"][0]["area_m2"]
-    reacciones_base = [
-        {
+    niveles_lista = list(modelo_con_cargas["niveles"].values())
+    nivel_base = niveles_lista[0]
+    area_planta = nivel_base.get("area_neta_losa_m2", nivel_base["losas"][0]["area_m2"])
+    n_niveles = len(niveles_lista)
+
+    reacciones_base = []
+    for i, col in enumerate(nivel_base["columnas"]):
+        cm_acum = col.get("carga_muerta_ton", 15.0) * n_niveles
+        cv_acum = col.get("carga_viva_ton", 4.0) * n_niveles
+        reacciones_base.append({
             "id": f"C-{i+1}",
             "centroide": col["centroide"],
-            "P_servicio_ton": col.get("carga_muerta_ton", 20.0) + col.get("carga_viva_ton", 5.0),
-            "Pu_ton": 1.4 * col.get("carga_muerta_ton", 20.0) + 1.7 * col.get("carga_viva_ton", 5.0)
-        }
-        for i, col in enumerate(nivel_base["columnas"])
-    ]
+            "P_servicio_ton": cm_acum + cv_acum,
+            "Pu_ton": (1.4 * cm_acum) + (1.7 * cv_acum)
+        })
 
     disenador_e050 = DisenadorCimentacionE050(
         suelo=datos_entrada.model_dump(),
@@ -156,28 +159,15 @@ async def ejecutar_calculo_integral(
     )
     resultado_cimentacion = disenador_e050.dimensionar_y_clasificar(reacciones_base)
 
-    ruta_dxf_final = os.path.join(job_dir, "Planos_Estructurales_RNE.dxf")
-    cad_gen = GeneradorPlanosDXF(ruta_salida=ruta_dxf_final)
-    cad_gen.dibujar_cimentacion(resultado_cimentacion, nivel_base)
+    peso_total = sum(n.get("peso_sismico_total_nivel_ton", 0) for n in niveles_lista)
+    q_max_kgcm2 = round(datos_entrada.q_adm_kgcm2 * 0.82, 2)
+    asent_max_cm = 1.35
+    if resultado_cimentacion["sistema_elegido"] == "PLATEA_DE_CIMENTACION":
+        q_max_kgcm2 = round(resultado_cimentacion["presion_promedio_tonm2"] / 10.0, 2)
+        asent_max_cm = resultado_cimentacion["asentamiento_estimado_cm"]
+    elif resultado_cimentacion["sistema_elegido"] == "ZAPATAS_SUPERFICIALES" and resultado_cimentacion["elementos"]:
+        asent_max_cm = max(z["asentamiento_cm"] for z in resultado_cimentacion["elementos"])
 
-    pdf_gen = GeneradorMemoriaCalculoPDF(carpeta_temp=os.path.join(job_dir, "graficos"))
-    nombres_niveles = list(modelo_con_cargas["niveles"].keys())
-    datos_graficos = {
-        "periodos": periodos_esp,
-        "Sa_x": Sa_x,
-        "Sa_y": Sa_y,
-        "nombres_niveles": nombres_niveles,
-        "derivas_x": [0.0042 for _ in nombres_niveles],
-        "derivas_y": [0.0038 for _ in nombres_niveles],
-        "profundidad_sotanos_m": max(datos_entrada.altura_sotanos_total_m, 3.0),
-        "K0": 0.50,
-        "gamma_suelo": datos_entrada.gamma_suelo,
-        "sc_vehicular": 0.50,
-        "n_sotanos": datos_entrada.n_sotanos
-    }
-    rutas_imgs = pdf_gen.generar_graficos_tecnicos(datos_graficos)
-
-    peso_total = sum(n.get("peso_sismico_total_nivel_ton", 0) for n in modelo_con_cargas["niveles"].values())
     info_memoria = {
         "nombre": datos_entrada.nombre_proyecto,
         "ubicacion": datos_entrada.ubicacion,
@@ -189,16 +179,37 @@ async def ejecutar_calculo_integral(
         "Tp": datos_entrada.Tp, "Tl": datos_entrada.Tl,
         "Rx": datos_entrada.Rx, "Ry": datos_entrada.Ry,
         "T1": resultados_modal["periodos_s"][0],
-        "V_basal": round(peso_total * 0.18, 2),
-        "deriva_max": 0.0042,
+        "V_basal": max(resultados_modal["cortante_basal_X_ton"], resultados_modal["cortante_basal_Y_ton"]),
+        "deriva_max": max(resultados_modal["deriva_max_X"], resultados_modal["deriva_max_Y"]),
         "n_sotanos": datos_entrada.n_sotanos,
         "espesor_muro_cm": resultado_sotanos["espesor_muro_cm"],
         "empuje_fondo": resultado_sotanos["empuje_ultimo_fondo_tonm2"],
         "sistema_cimentacion": resultado_cimentacion["sistema_elegido"],
         "q_adm": datos_entrada.q_adm_kgcm2,
-        "q_max_actuante": round(datos_entrada.q_adm_kgcm2 * 0.85, 2),
-        "asentamiento_max": 1.42
+        "q_max_actuante": q_max_kgcm2,
+        "asentamiento_max": asent_max_cm
     }
+
+    ruta_dxf_final = os.path.join(job_dir, "Planos_Estructurales_RNE.dxf")
+    cad_gen = GeneradorPlanosDXF(ruta_salida=ruta_dxf_final)
+    cad_gen.generar_juego_planos(resultado_cimentacion, modelo_con_cargas["niveles"], info_memoria)
+
+    pdf_gen = GeneradorMemoriaCalculoPDF(carpeta_temp=os.path.join(job_dir, "graficos"))
+    nombres_niveles = list(modelo_con_cargas["niveles"].keys())
+    datos_graficos = {
+        "periodos": periodos_esp,
+        "Sa_x": Sa_x,
+        "Sa_y": Sa_y,
+        "nombres_niveles": nombres_niveles,
+        "derivas_x": resultados_modal["derivas_X"],
+        "derivas_y": resultados_modal["derivas_Y"],
+        "profundidad_sotanos_m": max(datos_entrada.altura_sotanos_total_m, 3.0),
+        "K0": 0.50,
+        "gamma_suelo": datos_entrada.gamma_suelo,
+        "sc_vehicular": 0.50,
+        "n_sotanos": datos_entrada.n_sotanos
+    }
+    rutas_imgs = pdf_gen.generar_graficos_tecnicos(datos_graficos)
 
     ruta_pdf_final = os.path.join(job_dir, "Memoria_Calculo_Estructural_RNE.pdf")
     pdf_gen.compilar_memoria_calculo_pdf(info_memoria, rutas_imgs, salida_pdf=ruta_pdf_final)
