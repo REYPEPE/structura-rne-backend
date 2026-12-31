@@ -45,19 +45,16 @@ class GeneradorPlanosDXF:
         alto_planta = max(max(ys) - min(ys), 15.0)
         paso_x = ancho_planta + 4.5
 
-        # LÁMINA E-01: PLANTA DE CIMENTACIÓN Y MUROS DE SÓTANO
         self._dibujar_planta_base(nivel_base, off_x=0.0, off_y=0.0)
         self._dibujar_detalle_cimentacion(datos_cimentacion, nivel_base, info_proyecto, off_x=0.0, off_y=0.0)
         self._dibujar_marco_titulo(-0.8, -1.2, ancho_planta + 1.6, alto_planta + 2.0, "LAMINA E-01: PLANTA DE CIMENTACION (RNE E.050)")
 
-        # LÁMINA E-02: PLANTAS DE ENCOFRADO DE ALIGERADOS Y VIGAS
         for idx, (nom_niv, dat_niv) in enumerate(niveles.items()):
             ox = (idx + 1) * paso_x
             self._dibujar_planta_base(dat_niv, off_x=ox, off_y=0.0)
             self._dibujar_viguetas_y_vacios(dat_niv, off_x=ox, off_y=0.0)
             self._dibujar_marco_titulo(ox - 0.8, -1.2, ancho_planta + 1.6, alto_planta + 2.0, f"ENCOFRADO: {nom_niv}")
 
-        # LÁMINAS E-03 y E-04: CUADROS DE COLUMNAS, PLACAS Y VIGAS
         y_cuadros = -9.5
         self._dibujar_cuadro_columnas(nivel_base, info_proyecto, x0=0.0, y0=y_cuadros)
         self._dibujar_cuadro_vigas(nivel_base, info_proyecto, x0=12.0, y0=y_cuadros)
@@ -107,7 +104,6 @@ class GeneradorPlanosDXF:
             self.msp.add_line((min(xs), max(ys)), (max(xs), min(ys)), dxfattribs={"layer": "PLN_VACIOS_ASPA"})
             self.msp.add_text("VACIO", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.14, "insert": ((min(xs)+max(xs))/2 - 0.3, (min(ys)+max(ys))/2)})
 
-        # Viguetas paralelas al lado más corto del paño (@ 0.40m)
         for losa in nivel.get("losas", []):
             xs = [p[0] + off_x for p in losa["vertices"]]
             ys = [p[1] + off_y for p in losa["vertices"]]
@@ -117,13 +113,11 @@ class GeneradorPlanosDXF:
             dy = y1 - y0
 
             if dx <= dy:
-                # Lado más corto en X -> viguetas horizontales (paralelas a X)
                 y_curr = y0 + 0.40
                 while y_curr < y1 - 0.25:
                     self.msp.add_line((x0 + 0.15, y_curr), (x1 - 0.15, y_curr), dxfattribs={"layer": "PLN_VIGUETAS_ALIG"})
                     y_curr += 0.40
             else:
-                # Lado más corto en Y -> viguetas verticales (paralelas a Y)
                 x_curr = x0 + 0.40
                 while x_curr < x1 - 0.25:
                     self.msp.add_line((x_curr, y0 + 0.15), (x_curr, y1 - 0.15), dxfattribs={"layer": "PLN_VIGUETAS_ALIG"})
@@ -151,7 +145,7 @@ class GeneradorPlanosDXF:
                 self.msp.add_lwpolyline(borde_ext, close=True, dxfattribs={"layer": "PLN_CIMENTACION"})
             esp = datos_cim.get("espesor_m", 0.50)
             self.msp.add_text(
-                f"PLATEA DE CIMENTACION e={esp}m | f'c={info['fc']:.0f} kg/cm2 | Malla Doble Ø1/2\" @0.20m a.s.",
+                f"PLATEA DE CIMENTACION e={esp}m | f'c={info['fc']:.0f} kg/cm2 | Malla Doble 1/2 @0.20m a.s.",
                 dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.18, "insert": (off_x + 0.15, off_y - 0.95)}
             )
 
@@ -163,23 +157,23 @@ class GeneradorPlanosDXF:
 
         y_fila = y0 + 4.5
         for idx, col in enumerate(nivel_base.get("columnas", [])[:6]):
-            linea = f"C-{idx+1:<4} | {col['dim_x']:.2f} x {col['dim_y']:.2f}   | f'c={info['fc']:.0f}    | 8 Ø 5/8\"        | Ø3/8\": 1@.05, 4@.10, r@.20"
+            linea = f"C-{idx+1:<4} | {col['dim_x']:.2f} x {col['dim_y']:.2f}   | f'c={info['fc']:.0f}    | 8 fierros 5/8   | 3/8: 1@.05, 4@.10, r@.20"
             self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
             y_fila -= 0.45
 
         for idx, pl in enumerate(nivel_base.get("placas", [])[:3]):
-            linea = f"PL-{idx+1:<3} | {pl['dim_x']:.2f} x {pl['dim_y']:.2f}   | f'c={info['fc']:.0f}    | Malla Ø3/8\"@.20 | Nucleo 6 Ø 5/8\""
+            linea = f"PL-{idx+1:<3} | {pl['dim_x']:.2f} x {pl['dim_y']:.2f}   | f'c={info['fc']:.0f}    | Malla 3/8@.20   | Nucleo 6 fierros 5/8"
             self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
             y_fila -= 0.45
- def _dibujar_cuadro_vigas(self, nivel_base: dict, info: dict, x0: float, y0: float):
+
+    def _dibujar_cuadro_vigas(self, nivel_base: dict, info: dict, x0: float, y0: float):
         self.msp.add_text("CUADRO DE VIGAS (RNE E.060)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.28, "insert": (x0, y0 + 5.8)})
         encabezado = "VIGA   | LUZ (m) | SECCION     | ACERO SUP.   | ACERO INF.   | ESTRIBOS"
         self.msp.add_text(encabezado, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.18, "insert": (x0, y0 + 5.2)})
         self.msp.add_line((x0, y0 + 5.0), (x0 + 11.5, y0 + 5.0), dxfattribs={"layer": "PLN_MARCOS_LAMINA"})
-
-        y_fila = y0 + 4.5
+      y_fila = y0 + 4.5
         vigas_principales = [v for v in nivel_base.get("vigas", []) if v["longitud_m"] >= 2.0]
         for idx, v in enumerate(vigas_principales[:8]):
-            linea = f"V-{idx+1:<4} | {v['longitud_m']:<7.2f} | 0.25 x 0.45 | 3 Ø 5/8\"     | 2 Ø 5/8\"     | Ø3/8\": 1@.05, 5@.10, r@.20"
+            linea = f"V-{idx+1:<4} | {v['longitud_m']:<7.2f} | 0.25 x 0.45 | 3 fierros 5/8 | 2 fierros 5/8 | 3/8: 1@.05, 5@.10, r@.20"
             self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
-            y_fila -= 0.45
+            y_fila -= 0.45    
