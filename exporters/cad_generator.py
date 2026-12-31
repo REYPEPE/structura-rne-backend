@@ -174,6 +174,6 @@ class GeneradorPlanosDXF:
         y_fila = y0 + 4.5
         vigas_principales = [v for v in nivel_base.get("vigas", []) if v["longitud_m"] >= 2.0]
         for idx, v in enumerate(vigas_principales[:8]):
-        linea = f"V-{idx+1:<4} | {v['longitud_m']:<7.2f} | 0.25 x 0.45 | 3 fierros 5/8 | 2 fierros 5/8 | 3/8: 1@.05, 5@.10, r@.20"
-        self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
-        y_fila -= 0.45    
+            linea = f"V-{idx+1:<4} | {v['longitud_m']:<7.2f} | 0.25 x 0.45 | 3 fierros 5/8 | 2 fierros 5/8 | 3/8: 1@.05, 5@.10, r@.20"
+            self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
+            y_fila -= 0.45    
