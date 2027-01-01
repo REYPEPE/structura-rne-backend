@@ -183,7 +183,6 @@ class GeneradorPlanosDXF:
             self.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "PLN_VACIOS_ASPA"})
             xs, ys = [p[0] for p in pts], [p[1] for p in pts]
             self.msp.add_line((min(xs), min(ys)), (max(xs), max(ys)), dxfattribs={"layer": "PLN_VACIOS_ASPA"})
-            self.msp.add_line((min(xs), max(ys)), (max(xs), min(ys)), dxfattribs={"layer": "PLN_VACIOS_ASPA"})
             self.msp.add_text("VACIO", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.14, "insert": ((min(xs)+max(xs))/2 - 0.3, (min(ys)+max(ys))/2)})
 
         for esc in nivel.get("escaleras_hueco", []):
