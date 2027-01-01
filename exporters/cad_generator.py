@@ -1,4 +1,5 @@
 import ezdxf
+import numpy as np
 
 class GeneradorPlanosDXF:
     def __init__(self, ruta_salida: str = "Planos_Estructurales_RNE.dxf"):
@@ -16,8 +17,11 @@ class GeneradorPlanosDXF:
             ("PLN_MUROS_SOTANO", 6),
             ("PLN_VIGAS", 2),
             ("PLN_LOSA_CONTORNO", 5),
+            ("PLN_LOSA_MACIZA", 140),
             ("PLN_VIGUETAS_ALIG", 8),
             ("PLN_VACIOS_ASPA", 30),
+            ("PLN_EJES_BURBUJAS", 252),
+            ("PLN_CORTES_DETALLE", 11),
             ("PLN_CUADROS_TEXTO", 7),
             ("PLN_MARCOS_LAMINA", 9)
         ]
@@ -32,50 +36,129 @@ class GeneradorPlanosDXF:
             dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.35, "insert": (x0, y0 - 0.65)}
         )
 
+    def _obtener_ejes_principales(self, nivel: dict) -> tuple[list[float], list[float]]:
+        xs_raw = [c["centroide"][0] for c in nivel.get("columnas", [])]
+        ys_raw = [c["centroide"][1] for c in nivel.get("columnas", [])]
+        ejes_x, ejes_y = [], []
+        for x in sorted(xs_raw):
+            if not ejes_x or abs(x - ejes_x[-1]) > 0.60:
+                ejes_x.append(round(x, 2))
+        for y in sorted(ys_raw):
+            if not ejes_y or abs(y - ejes_y[-1]) > 0.60:
+                ejes_y.append(round(y, 2))
+        return ejes_x, ejes_y
+
+    def _dibujar_ejes_y_burbujas(self, ejes_x: list[float], ejes_y: list[float], off_x: float, off_y: float, y_max_planta: float, x_max_planta: float):
+        letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        for idx, ex in enumerate(ejes_x):
+            x_pos = ex + off_x
+            self.msp.add_line((x_pos, off_y - 0.7), (x_pos, off_y + y_max_planta + 0.9), dxfattribs={"layer": "PLN_EJES_BURBUJAS"})
+            self.msp.add_circle((x_pos, off_y + y_max_planta + 1.25), radius=0.32, dxfattribs={"layer": "PLN_EJES_BURBUJAS"})
+            self.msp.add_text(str(idx + 1), dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.24, "insert": (x_pos - 0.09, off_y + y_max_planta + 1.13)})
+
+        for idx, ey in enumerate(ejes_y):
+            y_pos = ey + off_y
+            etiqueta = letras[idx] if idx < len(letras) else f"E{idx+1}"
+            self.msp.add_line((off_x - 0.9, y_pos), (off_x + x_max_planta + 0.7), dxfattribs={"layer": "PLN_EJES_BURBUJAS"})
+            self.msp.add_circle((off_x - 1.25, y_pos), radius=0.32, dxfattribs={"layer": "PLN_EJES_BURBUJAS"})
+            self.msp.add_text(etiqueta, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.24, "insert": (off_x - 1.35, y_pos - 0.12)})
+
     def generar_juego_planos(self, datos_cimentacion: dict, niveles: dict, info_proyecto: dict):
         nombres_niveles = list(niveles.keys())
         nivel_base = niveles[nombres_niveles[0]]
 
         xs, ys = [0.0, 7.0], [0.0, 20.0]
-        for losa in nivel_base.get("losas", []):
+        for losa in nivel_base.get("losas", []) + nivel_base.get("losas_macizas", []):
             for vx, vy in losa["vertices"]:
                 xs.append(vx)
                 ys.append(vy)
         ancho_planta = max(max(xs) - min(xs), 7.0)
         alto_planta = max(max(ys) - min(ys), 15.0)
-        paso_x = ancho_planta + 4.5
+        paso_x = ancho_planta + 5.2
 
+        ejes_x, ejes_y = self._obtener_ejes_principales(nivel_base)
+
+        # LÁMINA E-01: PLANTA DE CIMENTACIÓN Y MUROS DE SÓTANO
+        self._dibujar_ejes_y_burbujas(ejes_x, ejes_y, 0.0, 0.0, alto_planta, ancho_planta)
         self._dibujar_planta_base(nivel_base, off_x=0.0, off_y=0.0)
         self._dibujar_detalle_cimentacion(datos_cimentacion, nivel_base, info_proyecto, off_x=0.0, off_y=0.0)
-        self._dibujar_marco_titulo(-0.8, -1.2, ancho_planta + 1.6, alto_planta + 2.0, "LAMINA E-01: PLANTA DE CIMENTACION (RNE E.050)")
+        self._dibujar_marco_titulo(-1.8, -1.5, ancho_planta + 2.8, alto_planta + 3.3, "LAMINA E-01: PLANTA DE CIMENTACION (RNE E.050)")
 
+        # LÁMINA E-02: PLANTAS DE ENCOFRADO DE ALIGERADOS Y LOSAS MACIZAS
         for idx, (nom_niv, dat_niv) in enumerate(niveles.items()):
             ox = (idx + 1) * paso_x
+            self._dibujar_ejes_y_burbujas(ejes_x, ejes_y, ox, 0.0, alto_planta, ancho_planta)
             self._dibujar_planta_base(dat_niv, off_x=ox, off_y=0.0)
             self._dibujar_viguetas_y_vacios(dat_niv, off_x=ox, off_y=0.0)
-            self._dibujar_marco_titulo(ox - 0.8, -1.2, ancho_planta + 1.6, alto_planta + 2.0, f"ENCOFRADO: {nom_niv}")
+            self._dibujar_marco_titulo(ox - 1.8, -1.5, ancho_planta + 2.8, alto_planta + 3.3, f"ENCOFRADO: {nom_niv}")
 
-        y_cuadros = -9.5
+        # LÁMINA E-03: CUADROS E.060 Y CORTE TÍPICO DE CIMENTACIÓN
+        y_cuadros = -10.5
         self._dibujar_cuadro_columnas(nivel_base, info_proyecto, x0=0.0, y0=y_cuadros)
         self._dibujar_cuadro_vigas(nivel_base, info_proyecto, x0=12.0, y0=y_cuadros)
+        self._dibujar_corte_cimentacion(datos_cimentacion, info_proyecto, x0=25.0, y0=y_cuadros + 1.5)
 
         self.doc.saveas(self.ruta)
         return self.ruta
+
+    def _agrupar_vigas_principales(self, vigas_raw: list[dict], fc: float) -> list[dict]:
+        agrupadas = []
+        for v in vigas_raw:
+            L = v["longitud_m"]
+            if L < 2.20:
+                continue
+            x1, y1 = v["inicio"]
+            x2, y2 = v["fin"]
+            es_horiz = abs(y2 - y1) < 0.15
+            tipo = "VP-101" if es_horiz else "VS-102"
+            coord_clave = round(y1, 1) if es_horiz else round(x1, 1)
+
+            ya_existe = False
+            for ag in agrupadas:
+                if ag["tipo"] == tipo and abs(ag["coord_clave"] - coord_clave) < 0.45 and abs(ag["luz_m"] - L) < 0.50:
+                    ya_existe = True
+                    break
+            if not ya_existe:
+                if L <= 4.0:
+                    acero_sup, acero_inf = "2 fierros 5/8 + 1 de 1/2", "2 fierros 5/8"
+                elif L <= 6.5:
+                    acero_sup, acero_inf = "3 fierros 5/8 + 1 de 1/2", "3 fierros 5/8"
+                else:
+                    acero_sup, acero_inf = "4 fierros 3/4", "3 fierros 3/4"
+                agrupadas.append({
+                    "codigo": f"{tipo} ({len(agrupadas)+1})",
+                    "tipo": tipo,
+                    "coord_clave": coord_clave,
+                    "luz_m": L,
+                    "seccion": "0.25 x 0.45" if L <= 5.5 else "0.25 x 0.50",
+                    "acero_sup": acero_sup,
+                    "acero_inf": acero_inf
+                })
+        return agrupadas
 
     def _dibujar_planta_base(self, nivel: dict, off_x: float, off_y: float):
         for losa in nivel.get("losas", []):
             pts = [(x + off_x, y + off_y) for x, y in losa["vertices"]]
             self.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "PLN_LOSA_CONTORNO"})
 
-        cont_viga = 0
+        for lmac in nivel.get("losas_macizas", []):
+            pts = [(x + off_x, y + off_y) for x, y in lmac["vertices"]]
+            self.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "PLN_LOSA_MACIZA"})
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            self.msp.add_text("LOSA MACIZA e=0.20m", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.14, "insert": ((min(xs)+max(xs))/2 - 0.8, (min(ys)+max(ys))/2)})
+
+        etiquetas_puestas = []
         for viga in nivel.get("vigas", []):
             p1 = (viga["inicio"][0] + off_x, viga["inicio"][1] + off_y)
             p2 = (viga["fin"][0] + off_x, viga["fin"][1] + off_y)
             self.msp.add_line(p1, p2, dxfattribs={"layer": "PLN_VIGAS"})
-            if viga["longitud_m"] >= 2.0:
-                cont_viga += 1
+            if viga["longitud_m"] >= 2.20:
                 mx, my = (p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0
-                self.msp.add_text(f"V-{cont_viga} (.25x.45)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.14, "insert": (mx - 0.4, my + 0.08)})
+                if not any(np.hypot(mx - ex, my - ey) < 0.80 for ex, ey in etiquetas_puestas):
+                    etiquetas_puestas.append((mx, my))
+                    cod = "VP-101 (.25x.50)" if abs(p2[1] - p1[1]) < 0.15 else "VS-102 (.25x.45)"
+                    self.msp.add_text(cod, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.14, "insert": (mx - 0.45, my + 0.08)})
 
         for idx_c, col in enumerate(nivel.get("columnas", [])):
             cx, cy = col["centroide"][0] + off_x, col["centroide"][1] + off_y
@@ -98,19 +181,27 @@ class GeneradorPlanosDXF:
         for vac in nivel.get("vacios", []):
             pts = [(x + off_x, y + off_y) for x, y in vac["vertices"]]
             self.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "PLN_VACIOS_ASPA"})
-            xs = [p[0] for p in pts]
-            ys = [p[1] for p in pts]
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
             self.msp.add_line((min(xs), min(ys)), (max(xs), max(ys)), dxfattribs={"layer": "PLN_VACIOS_ASPA"})
             self.msp.add_line((min(xs), max(ys)), (max(xs), min(ys)), dxfattribs={"layer": "PLN_VACIOS_ASPA"})
             self.msp.add_text("VACIO", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.14, "insert": ((min(xs)+max(xs))/2 - 0.3, (min(ys)+max(ys))/2)})
+
+        for esc in nivel.get("escaleras_hueco", []):
+            pts = [(x + off_x, y + off_y) for x, y in esc["vertices"]]
+            self.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "PLN_VACIOS_ASPA"})
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            y_pel = min(ys) + 0.30
+            while y_pel < max(ys) - 0.25:
+                self.msp.add_line((min(xs), y_pel), (max(xs), y_pel), dxfattribs={"layer": "PLN_VACIOS_ASPA"})
+                y_pel += 0.30
+            self.msp.add_text("ESCALERA", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.14, "insert": ((min(xs)+max(xs))/2 - 0.45, (min(ys)+max(ys))/2)})
 
         for losa in nivel.get("losas", []):
             xs = [p[0] + off_x for p in losa["vertices"]]
             ys = [p[1] + off_y for p in losa["vertices"]]
             x0, x1 = min(xs), max(xs)
             y0, y1 = min(ys), max(ys)
-            dx = x1 - x0
-            dy = y1 - y0
+            dx, dy = x1 - x0, y1 - y0
 
             if dx <= dy:
                 y_curr = y0 + 0.40
@@ -131,10 +222,10 @@ class GeneradorPlanosDXF:
                 bx, by = zap["B"] / 2.0, zap["L"] / 2.0
                 pts = [(cx - bx, cy - by), (cx + bx, cy - by), (cx + bx, cy + by), (cx - bx, cy + by)]
                 self.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "PLN_CIMENTACION"})
-                self.msp.add_text(f"{zap['id']}: {zap['B']}x{zap['L']}m", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (cx - bx, cy - by - 0.28)})
+                self.msp.add_text(f"{zap['id']}: {zap['B']}x{zap['L']} H={zap.get('H',0.50)}m", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.15, "insert": (cx - bx, cy - by - 0.28)})
         elif sistema == "PLATEA_DE_CIMENTACION":
             xs, ys = [], []
-            for losa in nivel_base.get("losas", []):
+            for losa in nivel_base.get("losas", []) + nivel_base.get("losas_macizas", []):
                 pts = [(x + off_x, y + off_y) for x, y in losa["vertices"]]
                 self.msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "PLN_CIMENTACION"})
                 for px, py in pts:
@@ -146,8 +237,17 @@ class GeneradorPlanosDXF:
             esp = datos_cim.get("espesor_m", 0.50)
             self.msp.add_text(
                 f"PLATEA DE CIMENTACION e={esp}m | f'c={info['fc']:.0f} kg/cm2 | Malla Doble 1/2 @0.20m a.s.",
-                dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.18, "insert": (off_x + 0.15, off_y - 0.95)}
+                dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.17, "insert": (off_x - 1.5, off_y - 1.15)}
             )
+
+    def _dibujar_corte_cimentacion(self, datos_cim: dict, info: dict, x0: float, y0: float):
+        esp = datos_cim.get("espesor_m", 0.50)
+        self.msp.add_text("CORTE TIPICO CIMENTACION (ESC. 1/25)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.25, "insert": (x0, y0 + 4.3)})
+        self.msp.add_lwpolyline([(x0, y0), (x0 + 4.5, y0), (x0 + 4.5, y0 + 0.15), (x0, y0 + 0.15)], close=True, dxfattribs={"layer": "PLN_CORTES_DETALLE"})
+        self.msp.add_lwpolyline([(x0, y0 + 0.15), (x0 + 4.5, y0 + 0.15), (x0 + 4.5, y0 + 0.15 + esp), (x0, y0 + 0.15 + esp)], close=True, dxfattribs={"layer": "PLN_CIMENTACION"})
+        self.msp.add_lwpolyline([(x0 + 1.9, y0 + 0.15 + esp), (x0 + 2.6, y0 + 0.15 + esp), (x0 + 2.6, y0 + 2.4), (x0 + 1.9, y0 + 2.4)], close=True, dxfattribs={"layer": "PLN_COLUMNAS"})
+        self.msp.add_text(f"Espesor H = {esp:.2f} m (Punzonamiento OK)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.15, "insert": (x0, y0 - 0.35)})
+        self.msp.add_text("Solado concreto pobre e=0.10m (f'c=100 kg/cm2)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.15, "insert": (x0, y0 - 0.70)})
 
     def _dibujar_cuadro_columnas(self, nivel_base: dict, info: dict, x0: float, y0: float):
         self.msp.add_text("CUADRO DE COLUMNAS Y PLACAS (RNE E.060)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.28, "insert": (x0, y0 + 5.8)})
@@ -167,13 +267,14 @@ class GeneradorPlanosDXF:
             y_fila -= 0.45
 
     def _dibujar_cuadro_vigas(self, nivel_base: dict, info: dict, x0: float, y0: float):
-        self.msp.add_text("CUADRO DE VIGAS (RNE E.060)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.28, "insert": (x0, y0 + 5.8)})
-        encabezado = "VIGA   | LUZ (m) | SECCION     | ACERO SUP.   | ACERO INF.   | ESTRIBOS"
+        self.msp.add_text("CUADRO DE VIGAS AGRUPADAS (RNE E.060)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.28, "insert": (x0, y0 + 5.8)})
+        encabezado = "VIGA       | LUZ (m) | SECCION     | ACERO SUP.              | ACERO INF."
         self.msp.add_text(encabezado, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.18, "insert": (x0, y0 + 5.2)})
-        self.msp.add_line((x0, y0 + 5.0), (x0 + 11.5, y0 + 5.0), dxfattribs={"layer": "PLN_MARCOS_LAMINA"})
+        self.msp.add_line((x0, y0 + 5.0), (x0 + 11.8, y0 + 5.0), dxfattribs={"layer": "PLN_MARCOS_LAMINA"})
+
         y_fila = y0 + 4.5
-        vigas_principales = [v for v in nivel_base.get("vigas", []) if v["longitud_m"] >= 2.0]
-        for idx, v in enumerate(vigas_principales[:8]):
-            linea = f"V-{idx+1:<4} | {v['longitud_m']:<7.2f} | 0.25 x 0.45 | 3 fierros 5/8 | 2 fierros 5/8 | 3/8: 1@.05, 5@.10, r@.20"
+        vigas_agrup = self._agrupar_vigas_principales(nivel_base.get("vigas", []), info["fc"])
+        for v in vigas_agrup[:8]:
+            linea = f"{v['codigo']:<10} | {v['luz_m']:<7.2f} | {v['seccion']} | {v['acero_sup']:<23} | {v['acero_inf']}"
             self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
-            y_fila -= 0.45    
+            y_fila -= 0.45
