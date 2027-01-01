@@ -18,7 +18,7 @@ from exporters.template_generator import generar_plantilla_dxf
 from exporters.cad_generator import GeneradorPlanosDXF
 from exporters.report_builder import GeneradorMemoriaCalculoPDF
 
-app = FastAPI(title="CIVIL ESTRUCT API — Motor RNE Perú", version="1.2.0")
+app = FastAPI(title="CIVIL ESTRUCT API — Motor RNE Perú", version="1.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -60,12 +60,14 @@ class ParametrosProyectoRNE(BaseModel):
     angulo_friccion_phi: float = 30.0
     n_sotanos: int = Field(0, ge=0, le=3)
     altura_sotanos_total_m: float = 0.0
+    altura_piso1_m: float = 3.20
+    altura_tipico_m: float = 3.00
     fc_kgcm2: float = Field(210.0, ge=175.0)
     fy_kgcm2: float = 4200.0
 
 @app.get("/")
 def health_check():
-    return {"estado": "ACTIVO", "motor": "CIVIL ESTRUCT RNE 1.2"}
+    return {"estado": "ACTIVO", "motor": "CIVIL ESTRUCT RNE 1.3"}
 
 @app.get("/api/plantilla-dxf")
 def descargar_plantilla_base():
@@ -109,8 +111,8 @@ async def ejecutar_calculo_integral(
     for nom_niv, dat_niv in resultado_geo["niveles"].items():
         if not dat_niv["columnas"] and not dat_niv["placas"]:
             errores_elementos.append(f"En '{nom_niv}' no se detectaron polilíneas cerradas en EST_COLUMNAS ni EST_PLACAS.")
-        if not dat_niv["losas"]:
-            errores_elementos.append(f"En '{nom_niv}' falta el contorno cerrado de losa en la capa EST_LOSAS.")
+        if not dat_niv["losas"] and not dat_niv.get("losas_macizas"):
+            errores_elementos.append(f"En '{nom_niv}' falta el contorno cerrado de losa en EST_LOSAS o EST_LOSAS_MACIZAS.")
     if errores_elementos:
         return {"estado": "ERROR_GEOMETRICO", "errores": errores_elementos, "job_id": job_id}
 
@@ -138,7 +140,7 @@ async def ejecutar_calculo_integral(
 
     niveles_lista = list(modelo_con_cargas["niveles"].values())
     nivel_base = niveles_lista[0]
-    area_planta = nivel_base.get("area_neta_losa_m2", nivel_base["losas"][0]["area_m2"])
+    area_planta = nivel_base.get("area_neta_losa_m2", 120.0)
     n_niveles = len(niveles_lista)
 
     reacciones_base = []
@@ -148,6 +150,8 @@ async def ejecutar_calculo_integral(
         reacciones_base.append({
             "id": f"C-{i+1}",
             "centroide": col["centroide"],
+            "dim_x": col["dim_x"],
+            "dim_y": col["dim_y"],
             "P_servicio_ton": cm_acum + cv_acum,
             "Pu_ton": (1.4 * cm_acum) + (1.7 * cv_acum)
         })
@@ -226,7 +230,7 @@ async def ejecutar_calculo_integral(
         },
         "descargas": {
             "planos_dxf": f"/api/descargar/{job_id}/Planos_Estructurales_RNE.dxf",
-            "memoria_calculo_pdf": f"/api/descargar/{job_id}/Memoria_Calculo_Estructural_RNE.pdf"
+        "memoria_calculo_pdf": f"/api/descargar/{job_id}/Memoria_Calculo_Estructural_RNE.pdf"
         }
     }
 
@@ -237,4 +241,4 @@ def descargar_entregable(job_id: str, nombre_archivo: str, token: str = ""):
     ruta = os.path.join(WORKSPACE_DIR, job_id, nombre_archivo)
     if not os.path.exists(ruta):
         raise HTTPException(status_code=404, detail="Archivo no encontrado.")
-    return FileResponse(path=ruta, filename=nombre_archivo)
+    return FileResponse(path=ruta, filename=nombre_archivo)   
