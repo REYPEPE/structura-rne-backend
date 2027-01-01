@@ -1,117 +1,185 @@
 import ezdxf
 from shapely.geometry import Polygon, Point, LineString
-from shapely.affinity import translate
+import numpy as np
 
 class DXFMultiPlanParser:
-    def __init__(self, dxf_paths: list[str], tolerancia_snap: float = 0.02):
-        self.dxf_paths = dxf_paths
-        self.tolerancia_snap = tolerancia_snap
-        self.niveles_procesados = {}
-
-    def _extraer_poligonos(self, msp, layer: str) -> list[Polygon]:
-        poligonos = []
-        for entity in msp.query(f'LWPOLYLINE[layer=="{layer}"]'):
-            if entity.closed:
-                puntos = [(p[0], p[1]) for p in entity.get_points()]
-                if len(puntos) >= 3:
-                    poly = Polygon(puntos)
-                    if poly.is_valid:
-                        poligonos.append(poly)
-        return poligonos
-
-    def _extraer_lineas(self, msp, layer: str) -> list[LineString]:
-        lineas = []
-        for entity in msp.query(f'LINE[layer=="{layer}"]'):
-            p1 = (entity.dxf.start.x, entity.dxf.start.y)
-            p2 = (entity.dxf.end.x, entity.dxf.end.y)
-            lineas.append(LineString([p1, p2]))
-        return lineas
+    def __init__(self, rutas_archivos: list[str]):
+        self.rutas = rutas_archivos
+        self.niveles = {}
+        self.errores = []
 
     def procesar_laminas(self) -> dict:
-        errores_validacion = []
-        for path in self.dxf_paths:
-            doc = ezdxf.readfile(path)
-            msp = doc.modelspace()
+        for ruta in self.rutas:
+            try:
+                doc = ezdxf.readfile(ruta)
+                msp = doc.modelspace()
+                self._extraer_plantas_de_archivo(msp, ruta)
+            except Exception as e:
+                self.errores.append(f"Error al abrir {ruta}: {str(e)}")
 
-            contornos = self._extraer_poligonos(msp, "EST_CONTORNO_NIVEL")
-            textos = [
-                (Point(e.dxf.insert.x, e.dxf.insert.y), e.dxf.text.strip().upper())
-                for e in msp.query('TEXT[layer=="EST_CONTORNO_NIVEL"]')
-            ]
-            puntos_base = [
-                Point(e.dxf.location.x, e.dxf.location.y)
-                for e in msp.query('POINT[layer=="EST_PUNTO_BASE"]')
-            ]
-
-            columnas = self._extraer_poligonos(msp, "EST_COLUMNAS")
-            placas = self._extraer_poligonos(msp, "EST_PLACAS")
-            muros_sotano = self._extraer_poligonos(msp, "EST_MUROS_SOTANO")
-            losas = self._extraer_poligonos(msp, "EST_LOSAS")
-            vacios = self._extraer_poligonos(msp, "EST_VACIOS")
-            vigas = self._extraer_lineas(msp, "EST_VIGAS")
-
-            if not contornos:
-                errores_validacion.append(f"Falta polilínea cerrada en capa 'EST_CONTORNO_NIVEL' en {path}.")
-
-            for idx, contorno in enumerate(contornos):
-                nombre_nivel = f"NIVEL_SIN_NOMBRE_{idx}"
-                for pt_txt, txt in textos:
-                    if contorno.contains(pt_txt):
-                        nombre_nivel = txt
-                        break
-
-                pb_nivel = None
-                for pb in puntos_base:
-                    if contorno.contains(pb):
-                        pb_nivel = pb
-                        break
-
-                if not pb_nivel:
-                    errores_validacion.append(
-                        f"ERROR CRÍTICO en {nombre_nivel}: Falta 'EST_PUNTO_BASE' dentro del contorno."
-                    )
-                    continue
-
-                dx, dy = -pb_nivel.x, -pb_nivel.y
-
-                def filtrar_y_mover_polys(lista_polys):
-                    resultado = []
-                    for p in lista_polys:
-                        if contorno.contains(p.centroid):
-                            p_mov = translate(p, xoff=dx, yoff=dy)
-                            minx, miny, maxx, maxy = p_mov.bounds
-                            resultado.append({
-                                "centroide": [round(p_mov.centroid.x, 4), round(p_mov.centroid.y, 4)],
-                                "area_m2": round(p_mov.area, 4),
-                                "dim_x": round(maxx - minx, 4),
-                                "dim_y": round(maxy - miny, 4),
-                                "vertices": [[round(x, 4), round(y, 4)] for x, y in p_mov.exterior.coords]
-                            })
-                    return resultado
-
-                vigas_nivel = []
-                for v in vigas:
-                    if contorno.contains(v.centroid):
-                        v_mov = translate(v, xoff=dx, yoff=dy)
-                        coords = list(v_mov.coords)
-                        vigas_nivel.append({
-                            "inicio": [round(coords[0][0], 4), round(coords[0][1], 4)],
-                            "fin": [round(coords[1][0], 4), round(coords[1][1], 4)],
-                            "longitud_m": round(v_mov.length, 4)
-                        })
-
-                self.niveles_procesados[nombre_nivel] = {
-                    "es_sotano": "SOTANO" in nombre_nivel,
-                    "columnas": filtrar_y_mover_polys(columnas),
-                    "placas": filtrar_y_mover_polys(placas),
-                    "muros_sotano": filtrar_y_mover_polys(muros_sotano),
-                    "losas": filtrar_y_mover_polys(losas),
-                    "vacios": filtrar_y_mover_polys(vacios),
-                    "vigas": vigas_nivel
-                }
+        if not self.niveles and not self.errores:
+            self.errores.append("No se encontró ninguna polilínea cerrada en la capa 'EST_CONTORNO_NIVEL'.")
 
         return {
-            "estado": "OK" if not errores_validacion else "ERROR",
-            "errores": errores_validacion,
-            "niveles": self.niveles_procesados
+            "estado": "ERROR" if self.errores else "OK",
+            "errores": self.errores,
+            "niveles": self.niveles
         }
+
+    def _obtener_poligono_cerrado(self, ent, tolerancia_cierre: float = 0.05) -> Polygon | None:
+        pts = [(p[0], p[1]) for p in ent.get_points()]
+        if len(pts) < 3:
+            return None
+        es_cerrada = ent.closed
+        if not es_cerrada:
+            dist = np.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1])
+            if dist <= tolerancia_cierre:
+                es_cerrada = True
+        if not es_cerrada:
+            return None
+        poly = Polygon(pts)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        return poly if (not poly.is_empty and poly.area > 0.005) else None
+
+    def _extraer_plantas_de_archivo(self, msp, nombre_archivo: str):
+        contornos = []
+        for ent in msp.query('LWPOLYLINE[layer=="EST_CONTORNO_NIVEL"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.10)
+            if poly:
+                contornos.append(poly)
+            else:
+                self.errores.append(f"[{nombre_archivo}] Contorno de nivel abierto o inválido en 'EST_CONTORNO_NIVEL'.")
+
+        textos_nivel = []
+        for txt in msp.query('TEXT[layer=="EST_CONTORNO_NIVEL"]'):
+            textos_nivel.append({
+                "texto": txt.dxf.text.strip().upper(),
+                "punto": Point(txt.dxf.insert.x, txt.dxf.insert.y)
+            })
+
+        puntos_base = []
+        for pt in msp.query('POINT[layer=="EST_PUNTO_BASE"]'):
+            puntos_base.append(Point(pt.dxf.location.x, pt.dxf.location.y))
+
+        for idx, poly_contorno in enumerate(contornos):
+            nombre_nivel = None
+            for t in textos_nivel:
+                if poly_contorno.contains(t["punto"]):
+                    nombre_nivel = t["texto"]
+                    break
+            if not nombre_nivel:
+                self.errores.append(f"[{nombre_archivo}] El contorno #{idx+1} no tiene un TEXT dentro en 'EST_CONTORNO_NIVEL'.")
+                continue
+
+            origen = None
+            for pb in puntos_base:
+                if poly_contorno.contains(pb):
+                    origen = (pb.x, pb.y)
+                    break
+            if not origen:
+                self.errores.append(f"[{nombre_archivo}] El nivel '{nombre_nivel}' no tiene un POINT dentro en 'EST_PUNTO_BASE'.")
+                continue
+
+            self.niveles[nombre_nivel] = self._extraer_elementos_en_zona(msp, poly_contorno, origen, nombre_nivel)
+
+    def _extraer_elementos_en_zona(self, msp, zona: Polygon, origen: tuple, nivel: str) -> dict:
+        ox, oy = origen
+        datos = {
+            "columnas": [],
+            "placas": [],
+            "muros_sotano": [],
+            "vigas": [],
+            "losas": [],
+            "losas_macizas": [],
+            "vacios": [],
+            "escaleras_hueco": []
+        }
+
+        def norm_pts(coords):
+            return [(round(x - ox, 4), round(y - oy, 4)) for x, y in coords]
+
+        # 1. Columnas (EST_COLUMNAS)
+        for ent in msp.query('LWPOLYLINE[layer=="EST_COLUMNAS"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.02)
+            if poly and zona.contains(poly.centroid):
+                minx, miny, maxx, maxy = poly.bounds
+                datos["columnas"].append({
+                    "centroide": (round(poly.centroid.x - ox, 4), round(poly.centroid.y - oy, 4)),
+                    "dim_x": round(maxx - minx, 3),
+                    "dim_y": round(maxy - miny, 3),
+                    "area_m2": round(poly.area, 4),
+                    "vertices": norm_pts(poly.exterior.coords)
+                })
+
+        # 2. Placas / Muros de Corte (EST_PLACAS) - soporta rectángulos, "L" y "U"
+        for ent in msp.query('LWPOLYLINE[layer=="EST_PLACAS"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.05)
+            if poly and zona.contains(poly.centroid):
+                minx, miny, maxx, maxy = poly.bounds
+                datos["placas"].append({
+                    "centroide": (round(poly.centroid.x - ox, 4), round(poly.centroid.y - oy, 4)),
+                    "dim_x": round(maxx - minx, 3),
+                    "dim_y": round(maxy - miny, 3),
+                    "area_m2": round(poly.area, 4),
+                    "vertices": norm_pts(poly.exterior.coords)
+                })
+
+        # 3. Muros de Sótano (EST_MUROS_SOTANO)
+        for ent in msp.query('LWPOLYLINE[layer=="EST_MUROS_SOTANO"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.05)
+            if poly and zona.contains(poly.centroid):
+                datos["muros_sotano"].append({
+                    "area_m2": round(poly.area, 4),
+                    "vertices": norm_pts(poly.exterior.coords)
+                })
+
+        # 4. Vigas (EST_VIGAS)
+        for ent in msp.query('LINE[layer=="EST_VIGAS"]'):
+            p1 = (ent.dxf.start.x, ent.dxf.start.y)
+            p2 = (ent.dxf.end.x, ent.dxf.end.y)
+            linea = LineString([p1, p2])
+            if zona.contains(linea.centroid) and linea.length >= 0.30:
+                datos["vigas"].append({
+                    "inicio": (round(p1[0] - ox, 4), round(p1[1] - oy, 4)),
+                    "fin": (round(p2[0] - ox, 4), round(p2[1] - oy, 4)),
+                    "longitud_m": round(linea.length, 3)
+                })
+
+        # 5. Losas Aligeradas (EST_LOSAS)
+        for ent in msp.query('LWPOLYLINE[layer=="EST_LOSAS"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.05)
+            if poly and zona.contains(poly.centroid):
+                datos["losas"].append({
+                    "area_m2": round(poly.area, 3),
+                    "vertices": norm_pts(poly.exterior.coords)
+                })
+
+        # 6. Losas Macizas (EST_LOSAS_MACIZAS)
+        for ent in msp.query('LWPOLYLINE[layer=="EST_LOSAS_MACIZAS"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.05)
+            if poly and zona.contains(poly.centroid):
+                datos["losas_macizas"].append({
+                    "area_m2": round(poly.area, 3),
+                    "vertices": norm_pts(poly.exterior.coords)
+                })
+
+        # 7. Vacíos generales (EST_VACIOS)
+        for ent in msp.query('LWPOLYLINE[layer=="EST_VACIOS"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.05)
+            if poly and zona.contains(poly.centroid):
+                datos["vacios"].append({
+                    "area_m2": round(poly.area, 3),
+                    "vertices": norm_pts(poly.exterior.coords)
+                })
+
+        # 8. Huecos de Escalera (EST_ESCALERA_HUECO)
+        for ent in msp.query('LWPOLYLINE[layer=="EST_ESCALERA_HUECO"]'):
+            poly = self._obtener_poligono_cerrado(ent, tolerancia_cierre=0.05)
+            if poly and zona.contains(poly.centroid):
+                datos["escaleras_hueco"].append({
+                    "area_m2": round(poly.area, 3),
+                    "vertices": norm_pts(poly.exterior.coords)
+                })
+
+        return datos
