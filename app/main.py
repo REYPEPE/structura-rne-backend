@@ -218,7 +218,53 @@ async def ejecutar_calculo_integral(
     ruta_pdf_final = os.path.join(job_dir, "Memoria_Calculo_Estructural_RNE.pdf")
     pdf_gen.compilar_memoria_calculo_pdf(info_memoria, rutas_imgs, salida_pdf=ruta_pdf_final)
 
-    gc.collect()
+      gc.collect()
+
+    derivas_x_lista = resultados_modal.get("derivas_X", [])
+    derivas_y_lista = resultados_modal.get("derivas_Y", [])
+    if not isinstance(derivas_x_lista, list):
+        derivas_x_lista = [float(derivas_x_lista)]
+    if not isinstance(derivas_y_lista, list):
+        derivas_y_lista = [float(derivas_y_lista)]
+
+    niveles_3d = []
+    cota_actual = -datos_entrada.altura_sotanos_total_m if datos_entrada.n_sotanos > 0 else 0.0
+    desp_acum_x = 0.0
+    desp_acum_y = 0.0
+
+    for idx_n, (nom_n, dat_n) in enumerate(modelo_con_cargas["niveles"].items()):
+        es_sotano = ("SOTANO" in nom_n.upper())
+        es_piso1 = ("PRIMER" in nom_n.upper() or "PISO_1" in nom_n.upper() or "PISO 1" in nom_n.upper())
+        if es_sotano and datos_entrada.n_sotanos > 0:
+            h_niv = datos_entrada.altura_sotanos_total_m / datos_entrada.n_sotanos
+        elif es_piso1:
+            h_niv = datos_entrada.altura_piso1_m
+        else:
+            h_niv = datos_entrada.altura_tipico_m
+
+        dx_rel = derivas_x_lista[idx_n] if idx_n < len(derivas_x_lista) else (derivas_x_lista[-1] if derivas_x_lista else 0.002)
+        dy_rel = derivas_y_lista[idx_n] if idx_n < len(derivas_y_lista) else (derivas_y_lista[-1] if derivas_y_lista else 0.002)
+        desp_acum_x += dx_rel * h_niv
+        desp_acum_y += dy_rel * h_niv
+
+        niveles_3d.append({
+            "nombre": nom_n,
+            "cota_base_m": round(cota_actual, 2),
+            "altura_m": round(h_niv, 2),
+            "deriva_x": round(dx_rel, 5),
+            "deriva_y": round(dy_rel, 5),
+            "desplazamiento_acum_x_m": round(desp_acum_x, 5),
+            "desplazamiento_acum_y_m": round(desp_acum_y, 5),
+            "columnas": [
+                {"cx": c["centroide"][0], "cy": c["centroide"][1], "dx": c["dim_x"], "dy": c["dim_y"]}
+                for c in dat_n.get("columnas", [])
+            ],
+            "placas": [{"vertices": p["vertices"]} for p in dat_n.get("placas", [])],
+            "vigas": [{"inicio": v["inicio"], "fin": v["fin"]} for v in dat_n.get("vigas", [])],
+            "losas": [{"vertices": l["vertices"]} for l in dat_n.get("losas", []) + dat_n.get("losas_macizas", [])],
+            "muros_sotano": [{"vertices": m["vertices"]} for m in dat_n.get("muros_sotano", [])]
+        })
+        cota_actual += h_niv
 
     return {
         "estado": "COMPLETADO",
@@ -226,11 +272,15 @@ async def ejecutar_calculo_integral(
         "resumen": {
             "cimentacion": resultado_cimentacion,
             "sotanos": resultado_sotanos,
-            "modal": resultados_modal
+            "modal": resultados_modal,
+            "modelo_3d": {
+                "niveles": niveles_3d,
+                "cimentacion": resultado_cimentacion
+            }
         },
         "descargas": {
             "planos_dxf": f"/api/descargar/{job_id}/Planos_Estructurales_RNE.dxf",
-        "memoria_calculo_pdf": f"/api/descargar/{job_id}/Memoria_Calculo_Estructural_RNE.pdf"
+            "memoria_calculo_pdf": f"/api/descargar/{job_id}/Memoria_Calculo_Estructural_RNE.pdf"
         }
     }
 
@@ -241,4 +291,4 @@ def descargar_entregable(job_id: str, nombre_archivo: str, token: str = ""):
     ruta = os.path.join(WORKSPACE_DIR, job_id, nombre_archivo)
     if not os.path.exists(ruta):
         raise HTTPException(status_code=404, detail="Archivo no encontrado.")
-    return FileResponse(path=ruta, filename=nombre_archivo)   
+    return FileResponse(path=ruta, filename=nombre_archivo)
