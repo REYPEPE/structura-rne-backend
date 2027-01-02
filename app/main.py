@@ -218,7 +218,7 @@ async def ejecutar_calculo_integral(
     ruta_pdf_final = os.path.join(job_dir, "Memoria_Calculo_Estructural_RNE.pdf")
     pdf_gen.compilar_memoria_calculo_pdf(info_memoria, rutas_imgs, salida_pdf=ruta_pdf_final)
 
-     gc.collect()
+    gc.collect()
 
     derivas_x_lista = resultados_modal.get("derivas_X", [])
     derivas_y_lista = resultados_modal.get("derivas_Y", [])
