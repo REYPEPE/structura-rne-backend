@@ -59,7 +59,7 @@ class GeneradorPlanosDXF:
         for idx, ey in enumerate(ejes_y):
             y_pos = ey + off_y
             etiqueta = letras[idx] if idx < len(letras) else f"E{idx+1}"
-            self.msp.add_line((off_x - 0.9, y_pos), (off_x + x_max_planta + 0.7), dxfattribs={"layer": "PLN_EJES_BURBUJAS"})
+            self.msp.add_line((off_x - 0.9, y_pos), (off_x + x_max_planta + 0.7, y_pos), dxfattribs={"layer": "PLN_EJES_BURBUJAS"})
             self.msp.add_circle((off_x - 1.25, y_pos), radius=0.32, dxfattribs={"layer": "PLN_EJES_BURBUJAS"})
             self.msp.add_text(etiqueta, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.24, "insert": (off_x - 1.35, y_pos - 0.12)})
 
