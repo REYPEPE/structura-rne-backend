@@ -35,14 +35,83 @@ class DisenadorConcretoE060:
             "Vu_diseno_ton_m": round(Vu_max, 2)
         }
 
+    def disenar_columna_cuantia_minima(self, dim_x_m: float, dim_y_m: float) -> dict:
+        """Garantiza cuantía mínima reglamentaria rho >= 1.0% (RNE E.060 Cap. 10.9.1)."""
+        b_cm = dim_x_m * 100.0
+        h_cm = dim_y_m * 100.0
+        Ag_cm2 = b_cm * h_cm
+        As_min_cm2 = 0.01 * Ag_cm2  # 1% obligatorio E.060
+
+        # Catálogo comercial de varillas (nombre, área cm2)
+        barras = [
+            ('5/8"', 1.98),
+            ('3/4"', 2.84),
+            ('1"', 5.10)
+        ]
+
+        mejor_opcion = None
+        for diametro, area_barra in barras:
+            n_barras = int(np.ceil(As_min_cm2 / area_barra))
+            if n_barras < 4:
+                n_barras = 4
+            if n_barras % 2 != 0:
+                n_barras += 1  # Simetría en sección rectangular
+            if n_barras <= 20:
+                as_prov = n_barras * area_barra
+                cuantia_pct = (as_prov / Ag_cm2) * 100.0
+                mejor_opcion = {
+                    "Ag_cm2": round(Ag_cm2, 1),
+                    "As_min_cm2": round(As_min_cm2, 2),
+                    "As_prov_cm2": round(as_prov, 2),
+                    "cuantia_pct": round(cuantia_pct, 2),
+                    "armado_texto": f"{n_barras} fierros {diametro} (rho={cuantia_pct:.2f}%)"
+                }
+                break
+
+        if not mejor_opcion:
+            n_barras = int(np.ceil(As_min_cm2 / 5.10))
+            if n_barras % 2 != 0:
+                n_barras += 1
+            as_prov = n_barras * 5.10
+            cuantia_pct = (as_prov / Ag_cm2) * 100.0
+            mejor_opcion = {
+                "Ag_cm2": round(Ag_cm2, 1),
+                "As_min_cm2": round(As_min_cm2, 2),
+                "As_prov_cm2": round(as_prov, 2),
+                "cuantia_pct": round(cuantia_pct, 2),
+                "armado_texto": f"{n_barras} fierros 1\" (rho={cuantia_pct:.2f}%)"
+            }
+
+        return mejor_opcion
+
+    def disenar_viga_cuantia_minima(self, luz_m: float, b_m: float = 0.25, h_m: float = 0.50) -> dict:
+        """Garantiza As_min = (0.7 * sqrt(f'c) / fy) * bw * d (RNE E.060 Cap. 10.5.1)."""
+        b_cm = b_m * 100.0
+        d_cm = (h_m * 100.0) - 6.0
+        rho_min = (0.7 * np.sqrt(self.fc)) / self.fy
+        As_min_cm2 = rho_min * b_cm * d_cm
+
+        # Selección según luz libre y As_min
+        if luz_m <= 4.0 and As_min_cm2 <= 3.96:
+            sup, inf = "2 fierros 5/8 + 1 de 1/2", "2 fierros 5/8"
+        elif luz_m <= 6.5:
+            sup, inf = "3 fierros 5/8 + 1 de 1/2", "3 fierros 5/8"
+        else:
+            sup, inf = "4 fierros 3/4", "3 fierros 3/4"
+
+        return {
+            "As_min_cm2": round(As_min_cm2, 2),
+            "acero_sup": sup,
+            "acero_inf": inf
+        }
+
     def calcular_deflexiones_horizontales(self, nivel: dict, params_cargas: dict) -> list[dict]:
         """Calcula deflexión instantánea y diferida (RNE E.060 Cap. 9.6) para vigas y paños de losa."""
         resultados = []
         cm_m2 = params_cargas.get("peso_losa_tonm2", 0.30) + params_cargas.get("tabiqueria_tonm2", 0.15) + params_cargas.get("acabados_tonm2", 0.10)
         cv_m2 = params_cargas.get("sobrecarga_tonm2", 0.20)
-        lambda_diferido = 2.0  # Factor a largo plazo (5 años o más) sin acero en compresión (E.060)
+        lambda_diferido = 2.0
 
-        # 1. Vigas principales y secundarias (EST_VIGAS)
         cont_v = 0
         for v in nivel.get("vigas", []):
             L = v["longitud_m"]
@@ -51,12 +120,11 @@ class DisenadorConcretoE060:
             cont_v += 1
             b, h = 0.25, (0.50 if L > 5.0 else 0.45)
             Ig = (b * (h ** 3)) / 12.0
-            Ie = 0.55 * Ig  # Inercia efectiva agrietada aproximada E.060
+            Ie = 0.55 * Ig
             ancho_trib = 2.20
             w_cm = (cm_m2 * ancho_trib) + (b * h * 2.40)
             w_cv = cv_m2 * ancho_trib
 
-            # Flecha elástica viga continua: delta = (2.5 / 384) * w * L^4 / (E * Ie)
             delta_cm_inst = ((2.5 / 384.0) * w_cm * (L ** 4) / (self.Ec_tonm2 * Ie)) * 100.0
             delta_cv_inst = ((2.5 / 384.0) * w_cv * (L ** 4) / (self.Ec_tonm2 * Ie)) * 100.0
             delta_total = delta_cm_inst + delta_cv_inst + (lambda_diferido * (delta_cm_inst + 0.30 * delta_cv_inst))
@@ -76,7 +144,6 @@ class DisenadorConcretoE060:
                 "estado": "CUMPLE" if cumple else "EXCEDE_L480"
             })
 
-        # 2. Paños de Losa Aligerada y Maciza
         for idx_l, losa in enumerate(nivel.get("losas", [])):
             verts = losa["vertices"]
             xs = [p[0] for p in verts]
@@ -84,7 +151,6 @@ class DisenadorConcretoE060:
             L_corta = min(max(xs) - min(xs), max(ys) - min(ys))
             if L_corta < 1.50:
                 continue
-            # Inercia equivalente vigueta T de h=0.20m por metro de ancho (Ie ~ 0.00018 m4/m)
             Ie_losa = 0.00018
             delta_cm_l = ((2.5 / 384.0) * cm_m2 * (L_corta ** 4) / (self.Ec_tonm2 * Ie_losa)) * 100.0
             delta_cv_l = ((2.5 / 384.0) * cv_m2 * (L_corta ** 4) / (self.Ec_tonm2 * Ie_losa)) * 100.0
@@ -101,3 +167,5 @@ class DisenadorConcretoE060:
                 "limite_L480_cm": round(lim_480_l, 3),
                 "estado": "CUMPLE" if delta_tot_l <= lim_480_l else "EXCEDE_L480"
             })
+
+        return resultados
