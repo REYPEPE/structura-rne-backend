@@ -249,20 +249,37 @@ class GeneradorPlanosDXF:
         self.msp.add_text("Solado concreto pobre e=0.10m (f'c=100 kg/cm2)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.15, "insert": (x0, y0 - 0.70)})
 
     def _dibujar_cuadro_columnas(self, nivel_base: dict, info: dict, x0: float, y0: float):
-        self.msp.add_text("CUADRO DE COLUMNAS Y PLACAS (RNE E.060)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.28, "insert": (x0, y0 + 5.8)})
-        encabezado = "TIPO   | SECCION (m)   | CONCRETO    | ACERO LONG.     | ESTRIBOS"
-        self.msp.add_text(encabezado, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.18, "insert": (x0, y0 + 5.2)})
-        self.msp.add_line((x0, y0 + 5.0), (x0 + 10.5, y0 + 5.0), dxfattribs={"layer": "PLN_MARCOS_LAMINA"})
+        self.msp.add_text("CUADRO DE COLUMNAS Y PLACAS — CUANTIA MIN. 1% (RNE E.060 Cap. 10.9)", dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.25, "insert": (x0, y0 + 5.8)})
+        encabezado = "TIPO   | SECCION (m)   | As min (1%) | ACERO LONGITUDINAL (rho >= 1%)     | ESTRIBOS"
+        self.msp.add_text(encabezado, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y0 + 5.2)})
+        self.msp.add_line((x0, y0 + 5.0), (x0 + 11.5, y0 + 5.0), dxfattribs={"layer": "PLN_MARCOS_LAMINA"})
 
+        barras = [('5/8"', 1.98), ('3/4"', 2.84), ('1"', 5.10)]
         y_fila = y0 + 4.5
         for idx, col in enumerate(nivel_base.get("columnas", [])[:6]):
-            linea = f"C-{idx+1:<4} | {col['dim_x']:.2f} x {col['dim_y']:.2f}   | f'c={info['fc']:.0f}    | 8 fierros 5/8   | 3/8: 1@.05, 4@.10, r@.20"
-            self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
+            Ag_cm2 = (col["dim_x"] * 100.0) * (col["dim_y"] * 100.0)
+            As_min = 0.01 * Ag_cm2
+            armado_str = ""
+            for diam, a_b in barras:
+                nb = int(np.ceil(As_min / a_b))
+                nb = max(4, nb + (1 if nb % 2 != 0 else 0))
+                if nb <= 20:
+                    rho_real = ((nb * a_b) / Ag_cm2) * 100.0
+                    armado_str = f"{nb} fierros {diam} (rho={rho_real:.2f}%)"
+                    break
+            if not armado_str:
+                nb = int(np.ceil(As_min / 5.10))
+                nb = max(4, nb + (1 if nb % 2 != 0 else 0))
+                rho_real = ((nb * 5.10) / Ag_cm2) * 100.0
+                armado_str = f"{nb} fierros 1\" (rho={rho_real:.2f}%)"
+
+            linea = f"C-{idx+1:<4} | {col['dim_x']:.2f} x {col['dim_y']:.2f}   | {As_min:<6.2f} cm2  | {armado_str:<34} | 3/8: 1@.05, 4@.10, r@.20"
+            self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.15, "insert": (x0, y_fila)})
             y_fila -= 0.45
 
         for idx, pl in enumerate(nivel_base.get("placas", [])[:3]):
-            linea = f"PL-{idx+1:<3} | {pl['dim_x']:.2f} x {pl['dim_y']:.2f}   | f'c={info['fc']:.0f}    | Malla 3/8@.20   | Nucleo 6 fierros 5/8"
-            self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.16, "insert": (x0, y_fila)})
+            linea = f"PL-{idx+1:<3} | {pl['dim_x']:.2f} x {pl['dim_y']:.2f}   | rho>=0.25%  | Malla Doble 3/8@.20 + Borde 1%     | Nucleo 3/8@.10"
+            self.msp.add_text(linea, dxfattribs={"layer": "PLN_CUADROS_TEXTO", "height": 0.15, "insert": (x0, y_fila)})
             y_fila -= 0.45
 
     def _dibujar_cuadro_vigas(self, nivel_base: dict, info: dict, x0: float, y0: float):
