@@ -162,7 +162,7 @@ async def ejecutar_calculo_integral(
         area_planta_m2=area_planta
     )
     resultado_cimentacion = disenador_e050.dimensionar_y_clasificar(reacciones_base)
-
+    deflexiones_verticales = disenador_e060.calcular_deflexiones_horizontales(nivel_base, datos_entrada.model_dump())
     peso_total = sum(n.get("peso_sismico_total_nivel_ton", 0) for n in niveles_lista)
     q_max_kgcm2 = round(datos_entrada.q_adm_kgcm2 * 0.82, 2)
     asent_max_cm = 1.35
@@ -273,6 +273,7 @@ async def ejecutar_calculo_integral(
             "cimentacion": resultado_cimentacion,
             "sotanos": resultado_sotanos,
             "modal": resultados_modal,
+            "deflexiones": deflexiones_verticales,
             "modelo_3d": {
                 "niveles": niveles_3d,
                 "cimentacion": resultado_cimentacion
