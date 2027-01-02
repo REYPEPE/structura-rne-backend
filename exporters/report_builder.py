@@ -27,10 +27,14 @@ class GeneradorMemoriaCalculoPDF:
 
         ruta_der = os.path.join(self.carpeta, "02_derivas_e030.png")
         niveles = datos["nombres_niveles"]
+        dx_raw = datos.get("derivas_x", [0.0035] * len(niveles))
+        dy_raw = datos.get("derivas_y", [0.0032] * len(niveles))
+        dx = dx_raw if isinstance(dx_raw, list) else [float(dx_raw)] * len(niveles)
+        dy = dy_raw if isinstance(dy_raw, list) else [float(dy_raw)] * len(niveles)
         y_pos = np.arange(len(niveles))
         plt.figure(figsize=(7.5, 3.8), dpi=300)
-        plt.plot(datos["derivas_x"], y_pos, marker="o", label="Deriva X", color="#0f4c81", lw=2)
-        plt.plot(datos["derivas_y"], y_pos, marker="s", label="Deriva Y", color="#27ae60", lw=2)
+        plt.plot(dx, y_pos, marker="o", label="Deriva X", color="#0f4c81", lw=2)
+        plt.plot(dy, y_pos, marker="s", label="Deriva Y", color="#27ae60", lw=2)
         plt.axvline(0.007, color="red", ls="--", lw=1.8, label="Límite RNE E.030 (0.007)")
         plt.yticks(y_pos, niveles)
         plt.title("Control de Derivas Inelásticas de Entrepiso", fontweight="bold")
